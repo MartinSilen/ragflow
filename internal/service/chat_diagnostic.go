@@ -26,11 +26,23 @@ type chatDiagnostic struct {
 	Answer              string              `json:"answer"`
 }
 
-type questionDiagnostic struct {
+type QuestionDiagnostic struct {
 	SessionID  string `json:"session_id"`
 	QuestionID string `json:"question_id"`
 	Finding    string `json:"finding"`
 	chatDiagnostic
+}
+
+// DecodeQuestionDiagnostic builds the API result from a stored question snapshot.
+func DecodeQuestionDiagnostic(raw json.RawMessage, sessionID, questionID string) (*QuestionDiagnostic, error) {
+	var diagnostic chatDiagnostic
+	if err := json.Unmarshal(raw, &diagnostic); err != nil {
+		return nil, err
+	}
+	return &QuestionDiagnostic{
+		SessionID: sessionID, QuestionID: questionID, Finding: diagnostic.finding(),
+		chatDiagnostic: diagnostic,
+	}, nil
 }
 
 func withAgenticDiagnostic(ctx context.Context, chat *entity.Chat, results <-chan AsyncChatResult) <-chan AsyncChatResult {
@@ -85,9 +97,13 @@ func (d chatDiagnostic) finding() string {
 }
 
 // GetQuestionDiagnostic returns stored retrieval evidence after checking the session and dataset scope.
-func (s *ChatSessionService) GetQuestionDiagnostic(ctx context.Context, chatID, sessionID, questionID string) (*questionDiagnostic, common.ErrorCode, error) {
-	if _, code, err := s.getReadableSession(ctx, chatID, sessionID, dao.ConversationHistoryOptions{NoHistory: true}); err != nil {
+func (s *ChatSessionService) GetQuestionDiagnostic(ctx context.Context, chatID, sessionID, questionID string) (*QuestionDiagnostic, common.ErrorCode, error) {
+	session, code, err := s.getReadableSession(ctx, chatID, sessionID, dao.ConversationHistoryOptions{NoHistory: true})
+	if err != nil {
 		return nil, code, err
+	}
+	if session.UserID == nil || *session.UserID != permission.UserIDFromContext(ctx) {
+		return nil, common.CodeNotFound, errors.New("question diagnostics not found")
 	}
 	raw, err := s.chatSessionDAO.GetQuestionDiagnostic(ctx, dao.DB, sessionID, questionID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -96,8 +112,8 @@ func (s *ChatSessionService) GetQuestionDiagnostic(ctx context.Context, chatID, 
 	if err != nil {
 		return nil, common.CodeServerError, err
 	}
-	var diagnostic chatDiagnostic
-	if err := json.Unmarshal(raw, &diagnostic); err != nil {
+	diagnostic, err := DecodeQuestionDiagnostic(raw, sessionID, questionID)
+	if err != nil {
 		return nil, common.CodeServerError, err
 	}
 	for _, datasetID := range diagnostic.Scope.DatasetIDs {
@@ -116,8 +132,5 @@ func (s *ChatSessionService) GetQuestionDiagnostic(ctx context.Context, chatID, 
 			return nil, common.CodeNotFound, errors.New("question diagnostics not found")
 		}
 	}
-	return &questionDiagnostic{
-		SessionID: sessionID, QuestionID: questionID, Finding: diagnostic.finding(),
-		chatDiagnostic: diagnostic,
-	}, common.CodeSuccess, nil
+	return diagnostic, common.CodeSuccess, nil
 }

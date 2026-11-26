@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -49,6 +50,8 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
+
+var errInvalidChatDiagnosticQuery = errors.New("invalid chat diagnostic pagination")
 
 // Service admin service layer
 type Service struct {
@@ -108,6 +111,13 @@ func NewService() *Service {
 		MemoryDAO:              dao.NewMemoryDAO(),
 		SearchDAO:              dao.NewSearchDAO(),
 	}
+}
+
+func (s *Service) ListChatDiagnostics(ctx context.Context, userID string, page, pageSize int) ([]dao.QuestionDiagnosticRow, int64, error) {
+	if page < 1 || pageSize < 1 || (page-1) > math.MaxInt/pageSize {
+		return nil, 0, errInvalidChatDiagnosticQuery
+	}
+	return s.chatSessionDAO.ListQuestionDiagnostics(ctx, dao.DB, strings.TrimSpace(userID), pageSize, (page-1)*pageSize)
 }
 
 // Logout user logout

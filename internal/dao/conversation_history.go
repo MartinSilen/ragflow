@@ -50,6 +50,74 @@ type ConversationHistoryOptions struct {
 	IncludeElapsedMs bool
 }
 
+type QuestionDiagnosticRow struct {
+	ChatID      string          `json:"chat_id"`
+	SessionID   string          `json:"session_id"`
+	QuestionID  string          `json:"question_id"`
+	UserID      string          `json:"user_id"`
+	Question    string          `json:"question"`
+	ContentType string          `json:"-"`
+	Diagnostic  json.RawMessage `json:"diagnostic"`
+}
+
+func (dao *ChatSessionDAO) ListQuestionDiagnostics(ctx context.Context, db *gorm.DB, userID string, limit, offset int) ([]QuestionDiagnosticRow, int64, error) {
+	query := db.WithContext(ctx).Table(conversationMessageTable+" AS message").
+		Joins("JOIN conversation AS chat_session ON chat_session.id = message.conversation_id").
+		Where("message.role = ? AND message.message_id IS NOT NULL", "user")
+	switch db.Dialector.Name() {
+	case "postgres":
+		query = query.Where("jsonb_typeof(CAST(NULLIF(message.metadata, '') AS jsonb) -> ?) = 'object'", questionDiagnosticKey)
+	case "sqlite":
+		query = query.Where("json_type(NULLIF(message.metadata, ''), ?) = 'object'", "$."+questionDiagnosticKey)
+	default:
+		query = query.Where("JSON_TYPE(JSON_EXTRACT(NULLIF(message.metadata, ''), ?)) = 'OBJECT'", "$."+questionDiagnosticKey)
+	}
+	if userID != "" {
+		query = query.Where("chat_session.user_id = ?", userID)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []struct {
+		ChatID      string
+		SessionID   string
+		QuestionID  string
+		UserID      *string
+		Question    *string
+		ContentType string
+		Metadata    string
+	}
+	err := query.Select("chat_session.dialog_id AS chat_id, chat_session.id AS session_id, message.message_id AS question_id, chat_session.user_id, message.content AS question, message.content_type, message.metadata").
+		Order("COALESCE(message.created_at, 0) DESC, chat_session.id, message.position DESC").Limit(limit).Offset(offset).Scan(&rows).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	result := make([]QuestionDiagnosticRow, 0, len(rows))
+	for _, row := range rows {
+		metadata := make(map[string]json.RawMessage)
+		if err := json.Unmarshal([]byte(row.Metadata), &metadata); err != nil {
+			return nil, 0, err
+		}
+		diagnostic := metadata[questionDiagnosticKey]
+		if len(diagnostic) == 0 {
+			continue
+		}
+		id, question := "", ""
+		if row.UserID != nil {
+			id = *row.UserID
+		}
+		if row.Question != nil {
+			question = *row.Question
+		}
+		result = append(result, QuestionDiagnosticRow{
+			ChatID: row.ChatID, SessionID: row.SessionID, QuestionID: row.QuestionID, UserID: id,
+			Question: question, ContentType: row.ContentType, Diagnostic: diagnostic,
+		})
+	}
+	return result, total, nil
+}
+
 // historyModel returns the typed row model for a history child table. History
 // inserts must carry it: GORM's create callback calls result.LastInsertId()
 // on every schema-less (Table+map) insert, which MySQL answers with a silent

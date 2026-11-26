@@ -85,6 +85,7 @@ export enum Routes {
   Admin = '/admin',
   AdminServices = `${Admin}/services`,
   AdminUserManagement = `${Admin}/users`,
+  AdminQuestionDiagnostics = `${Admin}/chat-diagnostics`,
   AdminSandboxSettings = `${Admin}/sandbox-settings`,
   AdminWhitelist = `${Admin}/whitelist`,
   AdminRoles = `${Admin}/roles`,
@@ -463,6 +464,10 @@ const routeConfigOptions = [
               {
                 path: Routes.AdminUserManagement,
                 Component: () => import('@/pages/admin/users'),
+              },
+              {
+                path: Routes.AdminQuestionDiagnostics,
+                Component: () => import('@/pages/admin/question-diagnostics'),
               },
               {
                 path: Routes.AdminSandboxSettings,

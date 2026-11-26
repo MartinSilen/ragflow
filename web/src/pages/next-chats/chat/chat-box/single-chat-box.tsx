@@ -18,6 +18,7 @@ import { useSendMessage } from '../../hooks/use-send-chat-message';
 import { useMessageReferences } from '../../hooks/use-message-references';
 import { EmptyReference } from '../../utils';
 import { useShowInternet } from '../use-show-internet';
+import { QuestionDiagnosticButton } from './question-diagnostic-button';
 
 interface IProps {
   conversation: IClientConversation;
@@ -55,6 +56,10 @@ export function SingleChatBox({ conversation }: IProps) {
   const sendDisabled = useSendButtonDisabled(value);
   const isChannelConversation =
     conversation.source === ChatSessionSource.ChatChannel;
+  const canViewDiagnostics =
+    Boolean(conversationId && conversation.user_id) &&
+    conversation.id === conversationId &&
+    conversation.user_id === userInfo.id;
   const { visible, hideModal, documentId, selectedChunk, clickDocumentButton } =
     useClickDrawer();
 
@@ -123,6 +128,18 @@ export function SingleChatBox({ conversation }: IProps) {
                   : regenerateMessage
               }
               sendLoading={sendLoading}
+              userMessageAction={
+                canViewDiagnostics &&
+                message.role === MessageType.User &&
+                !message.awaitingServerId &&
+                Boolean(message.id && conversation.chat_id) && (
+                  <QuestionDiagnosticButton
+                    chatId={conversation.chat_id}
+                    sessionId={conversationId}
+                    questionId={message.id}
+                  />
+                )
+              }
             />
           )}
         />

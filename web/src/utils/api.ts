@@ -349,6 +349,12 @@ const apiEndpoints = {
   removeSessions: (chatId: string) => `${restAPIv1}/chats/${chatId}/sessions`,
   deleteMessage: (chatId: string, sessionId: string, msgId: string) =>
     `${restAPIv1}/chats/${chatId}/sessions/${sessionId}/messages/${msgId}`,
+  getQuestionDiagnostic: (
+    chatId: string,
+    sessionId: string,
+    questionId: string,
+  ) =>
+    `${restAPIv1}/chats/${encodeURIComponent(chatId)}/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(questionId)}/diagnostics`,
   thumbup: (chatId: string, sessionId: string, msgId: string) =>
     `${restAPIv1}/chats/${chatId}/sessions/${sessionId}/messages/${msgId}/feedback`,
   completionUrl: `${restAPIv1}/chat/completions`,
@@ -516,6 +522,7 @@ const apiEndpoints = {
   adminLogin: `${restAPIv1}/admin/login`,
   adminLogout: `${restAPIv1}/admin/logout`,
   adminListUsers: `${restAPIv1}/admin/users`,
+  adminListQuestionDiagnostics: `${restAPIv1}/admin/chat-diagnostics`,
   adminCreateUser: `${restAPIv1}/admin/users`,
   adminSetSuperuser: (username: string) =>
     `${restAPIv1}/admin/users/${username}/admin`,

@@ -112,6 +112,12 @@ func TestQuestionDiagnosticsAcrossTurns(t *testing.T) {
 			t.Fatal("session history exposed internal metadata")
 		}
 	}
+	if err := db.Model(&entity.ChatSession{}).Where("id = ?", "session").Update("user_id", "other-user").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, code, err := svc.GetQuestionDiagnostic(ctx, chat.ID, "session", "first"); err == nil || code != common.CodeNotFound {
+		t.Fatalf("chat owner read another user's diagnostics: code=%v, err=%v", code, err)
+	}
 }
 
 func TestQuestionDiagnosticScopeAndFinding(t *testing.T) {
