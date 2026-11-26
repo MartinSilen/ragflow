@@ -2,6 +2,8 @@
 
 Use this file as the local operating guide for the current codebase. Prefer the code and the current AGENTS.md over any older convention or remembered project shape.
 
+When opening, implementing, reviewing, or merging a fork task, follow [the fork task register and workflow](docs/fork/tasks/README.md).
+
 ## Core Stance
 - Treat legacy code as liability, not as a compatibility target.
 - Prefer deletion over shims, deprecated branches, wrapper APIs, and dual-track migration notes.
