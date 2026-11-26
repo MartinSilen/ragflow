@@ -26,6 +26,7 @@ import (
 	"strconv"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"ragflow/internal/entity"
 )
@@ -36,6 +37,7 @@ const (
 	apiConversationMessageTable   = "api_4_conversation_message"
 	apiConversationReferenceTable = "api_4_conversation_reference"
 	conversationHistoryIDColumn   = "conversation_id"
+	questionDiagnosticKey         = "retrieval_diagnostic"
 )
 
 // ConversationHistoryOptions selects message payloads needed by the caller.
@@ -80,11 +82,66 @@ type conversationHistoryRow struct {
 // ConversationHistoryUpdate changes only the addressed turn, never synchronizing
 // historical payloads. QuestionID places an answer in its question's reserved slot.
 type ConversationHistoryUpdate struct {
-	Message           map[string]interface{}
-	QuestionID        string
-	DeleteMessageID   string
-	FeedbackMessageID string
-	Feedback          map[string]interface{}
+	Message                 map[string]interface{}
+	QuestionID              string
+	RequireUniqueQuestionID bool
+	DeleteMessageID         string
+	FeedbackMessageID       string
+	Feedback                map[string]interface{}
+}
+
+// SaveQuestionDiagnostic attaches the pipeline's evidence to the stored question.
+func (dao *ChatSessionDAO) SaveQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string, diagnostic interface{}) error {
+	raw, err := json.Marshal(diagnostic)
+	if err != nil {
+		return err
+	}
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		query := questionMessageQuery(tx, sessionID, questionID)
+		var question entity.ConversationMessage
+		if err := query.Clauses(clause.Locking{Strength: "UPDATE"}).Select("position", "metadata").Take(&question).Error; err != nil {
+			return err
+		}
+		metadata := make(map[string]json.RawMessage)
+		if question.Metadata != "" {
+			if err := json.Unmarshal([]byte(question.Metadata), &metadata); err != nil {
+				return err
+			}
+		}
+		if metadata == nil {
+			metadata = make(map[string]json.RawMessage)
+		}
+		metadata[questionDiagnosticKey] = raw
+		encoded, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+		return questionMessageQuery(tx, sessionID, questionID).
+			Where("position = ?", question.Position).UpdateColumn("metadata", string(encoded)).Error
+	})
+}
+
+func (dao *ChatSessionDAO) GetQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string) (json.RawMessage, error) {
+	var question entity.ConversationMessage
+	if err := questionMessageQuery(db.WithContext(ctx), sessionID, questionID).Select("metadata").Take(&question).Error; err != nil {
+		return nil, err
+	}
+	metadata := make(map[string]json.RawMessage)
+	if question.Metadata != "" {
+		if err := json.Unmarshal([]byte(question.Metadata), &metadata); err != nil {
+			return nil, err
+		}
+	}
+	if diagnostic := metadata[questionDiagnosticKey]; len(diagnostic) > 0 {
+		return diagnostic, nil
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func questionMessageQuery(db *gorm.DB, sessionID, questionID string) *gorm.DB {
+	return db.Model(&entity.ConversationMessage{}).
+		Where("conversation_id = ? AND message_id = ? AND role = ?", sessionID, questionID, "user").
+		Order("position DESC")
 }
 
 func updateConversationHistory(ctx context.Context, db *gorm.DB, messageTable, conversationID string, update ConversationHistoryUpdate) error {
@@ -164,6 +221,15 @@ func updateConversationHistory(ctx context.Context, db *gorm.DB, messageTable, c
 		}
 		position = question.Position + 1
 	} else {
+		if update.RequireUniqueQuestionID && fields.MessageID != nil {
+			var count int64
+			if err := questionMessageQuery(db.WithContext(ctx), conversationID, *fields.MessageID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return gorm.ErrDuplicatedKey
+			}
+		}
 		var lastMessage int
 		if err := db.WithContext(ctx).Table(messageTable).Select("COALESCE(MAX(position), -2)").Where("conversation_id = ?", conversationID).Scan(&lastMessage).Error; err != nil {
 			return err
@@ -244,6 +310,7 @@ func flattenMessage(item json.RawMessage) (entity.ConversationMessageFields, err
 	if metadata == nil {
 		return fields, errors.New("conversation message must be a JSON object")
 	}
+	delete(metadata, questionDiagnosticKey)
 	for key, target := range map[string]interface{}{
 		"id": &fields.MessageID, "role": &fields.Role, "status": &fields.Status,
 		"thumbup": &fields.ThumbUp, "feedback": &fields.Feedback, "created_at": &fields.CreatedAt,
@@ -307,6 +374,7 @@ func marshalMessage(fields entity.ConversationMessageFields, options Conversatio
 			delete(metadata, key)
 		}
 	}
+	delete(metadata, questionDiagnosticKey)
 	return json.Marshal(metadata)
 }
 

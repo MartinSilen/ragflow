@@ -47,6 +47,8 @@ import (
 type chatSessionStore interface {
 	GetByID(ctx context.Context, db *gorm.DB, id string, options ...dao.ConversationHistoryOptions) (*entity.ChatSession, error)
 	GetBySessionIDAndChatID(ctx context.Context, db *gorm.DB, sessionID, chatID string, options ...dao.ConversationHistoryOptions) (*entity.ChatSession, error)
+	GetQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string) (json.RawMessage, error)
+	SaveQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string, diagnostic interface{}) error
 	Create(ctx context.Context, db *gorm.DB, conv *entity.ChatSession) error
 	UpdateByID(ctx context.Context, db *gorm.DB, id string, updates map[string]interface{}) error
 	DeleteByID(ctx context.Context, db *gorm.DB, id string) error
@@ -182,12 +184,24 @@ func (s *ChatSessionService) ListChatSessions(ctx context.Context, chatID, sessi
 
 // GetSession returns one chat session after ownership validation.
 func (s *ChatSessionService) GetSession(ctx context.Context, chatID, sessionID string, options ...dao.ConversationHistoryOptions) (*ChatSessionPayload, common.ErrorCode, error) {
+	session, code, err := s.getReadableSession(ctx, chatID, sessionID, sessionHistoryOptions(options...))
+	if err != nil {
+		return nil, code, err
+	}
+	dialog, err := s.chatSessionDAO.GetDialogByID(ctx, dao.DB, chatID)
+	if err != nil && !isChatSessionNotFound(err) {
+		return nil, common.CodeServerError, err
+	}
+	return s.buildSessionPayload(session, dialog, true, options...), common.CodeSuccess, nil
+}
+
+func (s *ChatSessionService) getReadableSession(ctx context.Context, chatID, sessionID string, options dao.ConversationHistoryOptions) (*entity.ChatSession, common.ErrorCode, error) {
 	if err := s.permissionChecker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindChat, ID: chatID}, permission.OperationRead); err != nil {
 		code, normalizedErr := permissionresponse.NormalizeHidden(err)
 		return nil, code, normalizedErr
 	}
 
-	session, err := s.chatSessionDAO.GetByID(ctx, dao.DB, sessionID, sessionHistoryOptions(options...))
+	session, err := s.chatSessionDAO.GetByID(ctx, dao.DB, sessionID, options)
 	if err != nil {
 		if isChatSessionNotFound(err) {
 			return nil, common.CodeDataError, errors.New("session not found")
@@ -206,12 +220,7 @@ func (s *ChatSessionService) GetSession(ctx context.Context, chatID, sessionID s
 		return nil, code, normalizedErr
 	}
 
-	dialog, err := s.chatSessionDAO.GetDialogByID(ctx, dao.DB, chatID)
-	if err != nil && !isChatSessionNotFound(err) {
-		return nil, common.CodeServerError, err
-	}
-
-	return s.buildSessionPayload(session, dialog, true, options...), common.CodeSuccess, nil
+	return session, common.CodeSuccess, nil
 }
 
 // CreateSession create a session in a dialog
@@ -1223,6 +1232,41 @@ func (s *ChatSessionService) ChatCompletions(
 		reference = s.initializeReference()
 	}
 
+	var diagnosticSaved bool
+	var finalDiagnosticResult AsyncChatResult
+	var finalDiagnosticAnswer string
+	saveDiagnostic := func(result AsyncChatResult, answer string) {
+		if session == nil || diagnosticSaved {
+			return
+		}
+		if result.Final {
+			finalDiagnosticResult, finalDiagnosticAnswer = result, answer
+		}
+		diagnostic := chatDiagnostic{Search: "unknown", Scope: chatDiagnosticScope{State: "unknown"}}
+		if result.diagnostic != nil {
+			diagnostic = *result.diagnostic
+		}
+		if diagnostic.Answer == "" {
+			switch {
+			case !result.Final:
+				diagnostic.Answer = "interrupted"
+			case strings.HasPrefix(answer, "**ERROR**"):
+				diagnostic.Answer = "failed"
+			case strings.TrimSpace(ExtractVisibleAnswer(answer)) == "":
+				diagnostic.Answer = "empty"
+			default:
+				diagnostic.Answer = "answered"
+			}
+		}
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := s.chatSessionDAO.SaveQuestionDiagnostic(saveCtx, dao.DB, sessionID, messageID, diagnostic); err != nil {
+			common.WarnCtx(ctx, "Could not save question diagnostics", zap.Error(err), zap.String("question_id", messageID))
+			return
+		}
+		diagnosticSaved = true
+	}
+
 	// --- 5. LLM override ---
 	if genConfig == nil {
 		genConfig = map[string]interface{}{}
@@ -1266,15 +1310,25 @@ func (s *ChatSessionService) ChatCompletions(
 
 	// --- 6. Run pipeline ---
 	if session != nil {
-		updates := map[string]interface{}{"history_update": dao.ConversationHistoryUpdate{Message: requestMsg[len(requestMsg)-1]}}
+		updates := map[string]interface{}{"history_update": dao.ConversationHistoryUpdate{
+			Message: requestMsg[len(requestMsg)-1], RequireUniqueQuestionID: true,
+		}}
 		if err := s.chatSessionDAO.UpdateByID(ctx, dao.DB, session.ID, updates); err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return fail(common.NewCodedError(common.CodeConflict, "question ID already exists in this session"))
+			}
 			return fail(err)
 		}
+		ctx = context.WithValue(ctx, chatDiagnosticKey{}, true)
 	}
 	resultChan, err := s.pipeline.AsyncChat(ctx, dialog, requestMsg, stream, kwargs)
 	if err != nil {
+		saveDiagnostic(AsyncChatResult{
+			Final: true, diagnostic: &chatDiagnostic{Search: "not_run", Scope: chatDiagnosticScope{State: "unknown"}, Answer: "failed"},
+		}, "")
 		return fail(err)
 	}
+	defer func() { saveDiagnostic(finalDiagnosticResult, finalDiagnosticAnswer) }()
 
 	if stream && streamChan != nil {
 		var fullAnswer strings.Builder
@@ -1288,6 +1342,11 @@ func (s *ChatSessionService) ChatCompletions(
 				reference[len(reference)-1] = result.Reference
 			}
 			if result.Final {
+				answer := result.Answer
+				if answer == "" && !result.AnswerIsAuthoritative {
+					answer = fullAnswer.String()
+				}
+				saveDiagnostic(result, answer)
 				failed := strings.Contains(result.Answer, "**ERROR**")
 				if session != nil && !failed {
 					// Store with <think>thinking content</think>
@@ -1521,7 +1580,7 @@ func (s *ChatSessionService) ChatCompletions(
 			sendOrCancel(fmt.Sprintf("data:%s\n\n", marshalJSONWithSpaces(wrapper)))
 		}
 	} else {
-		ans := accumulateNonStreamAnswer(resultChan)
+		ans := accumulateNonStreamAnswer(resultChan, saveDiagnostic)
 		if session != nil {
 			result := s.structureAnswerWithConv(session, ans, messageID, sessionID, reference)
 			if chatID != "" {
@@ -1555,7 +1614,7 @@ func (s *ChatSessionService) ChatCompletions(
 // or placeholder metadata; accepting it would mix values from different events
 // into one response. This mirrors the stream path, which reads these fields
 // from result.Final.
-func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]interface{} {
+func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult, observers ...func(AsyncChatResult, string)) map[string]interface{} {
 	var answer strings.Builder
 	var finalRef map[string]interface{}
 	var audioBinary interface{}
@@ -1572,8 +1631,10 @@ func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]int
 	var deepReadChunks, shallowReadChunks int
 	var deepReadChunkIDs, shallowReadChunkIDs []string
 	var compactions int
+	var final AsyncChatResult
 	for result := range resultChan {
 		if result.Final {
+			final = result
 			// The final event carries the complete (decorated) answer;
 			// it replaces any accumulated deltas rather than appending.
 			if result.Answer != "" {
@@ -1601,6 +1662,15 @@ func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]int
 		}
 		if result.Reference != nil {
 			finalRef = result.Reference
+		}
+	}
+	if final.Final {
+		visibleAnswer := answer.String()
+		if final.AnswerIsAuthoritative {
+			visibleAnswer = final.Answer
+		}
+		for _, observe := range observers {
+			observe(final, visibleAnswer)
 		}
 	}
 	// Mirror Python's non-stream response shape: decorate_answer's

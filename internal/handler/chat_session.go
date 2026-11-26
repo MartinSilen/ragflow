@@ -337,6 +337,17 @@ func (h *ChatSessionHandler) ChatCompletions(c *gin.Context) {
 	}
 }
 
+func (h *ChatSessionHandler) GetQuestionDiagnostic(c *gin.Context) {
+	result, code, err := h.chatSessionService.GetQuestionDiagnostic(c.Request.Context(), c.Param("chat_id"), c.Param("session_id"), c.Param("msg_id"))
+	if err != nil {
+		if !respondPermissionErrorIf(c, err, true) {
+			common.RespondError(c, code, err.Error())
+		}
+		return
+	}
+	common.RespondSuccess(c, result, "success")
+}
+
 func (h *ChatSessionHandler) GetSession(c *gin.Context) {
 	chatID, sessionID := c.Param("chat_id"), c.Param("session_id")
 

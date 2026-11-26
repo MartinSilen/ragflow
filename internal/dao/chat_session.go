@@ -66,6 +66,9 @@ func (dao *ChatSessionDAO) GetByID(ctx context.Context, db *gorm.DB, id string, 
 	if err != nil {
 		return nil, err
 	}
+	if historyOptions.NoHistory {
+		return &conv, nil
+	}
 	if err = hydrateChatSessions(ctx, db, []*entity.ChatSession{&conv}, historyOptions); err != nil {
 		return nil, err
 	}
