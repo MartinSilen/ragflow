@@ -6,6 +6,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 
 import {
   LucideMonitor,
+  LucideClipboardList,
   LucideServerCrash,
   LucideSquareUserRound,
   LucideUserCog,
@@ -48,6 +49,11 @@ const AdminNavigationLayout = () => {
         path: Routes.AdminUserManagement,
         name: t('admin.userManagement'),
         icon: <LucideUserCog className="size-[1em]" />,
+      },
+      {
+        path: Routes.AdminQuestionDiagnostics,
+        name: t('questionDiagnostics.title'),
+        icon: <LucideClipboardList className="size-[1em]" />,
       },
       {
         path: Routes.AdminSandboxSettings,

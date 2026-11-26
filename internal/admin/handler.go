@@ -234,6 +234,45 @@ func (h *Handler) ListUsers(c *gin.Context) {
 	common.RespondSuccessList(c, users, "List users", total)
 }
 
+func (h *Handler) ListChatDiagnostics(c *gin.Context) {
+	page, pageSize, err := common.ParsePagination(c.Request.URL.Query())
+	if err != nil {
+		common.RespondError(c, common.CodeBadRequest, err.Error())
+		return
+	}
+	userID := strings.TrimSpace(c.Query("user_id"))
+	rows, total, err := h.service.ListChatDiagnostics(c.Request.Context(), userID, page, pageSize)
+	if errors.Is(err, errInvalidChatDiagnosticQuery) {
+		common.RespondError(c, common.CodeBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		common.RespondError(c, common.CodeServerError, err.Error())
+		return
+	}
+	for i := range rows {
+		diagnostic, err := service.DecodeQuestionDiagnostic(rows[i].Diagnostic, rows[i].SessionID, rows[i].QuestionID)
+		if err != nil {
+			common.RespondError(c, common.CodeServerError, err.Error())
+			return
+		}
+		if rows[i].ContentType == "json" {
+			var content interface{}
+			if err := json.Unmarshal([]byte(rows[i].Question), &content); err == nil {
+				rows[i].Question, _ = service.NormalizeOpenAIMessageContent(content)
+			} else {
+				rows[i].Question = ""
+			}
+		}
+		rows[i].Diagnostic, err = json.Marshal(diagnostic)
+		if err != nil {
+			common.RespondError(c, common.CodeServerError, err.Error())
+			return
+		}
+	}
+	common.RespondSuccessList(c, rows, "Chat diagnostics", total)
+}
+
 func validateAdminUserListPagination(c *gin.Context, page, pageSize, top int) bool {
 	// pageSize==0 is the "unpaged" sentinel: it only arrives from the omitted
 	// page_size default, because an explicit page_size=0 is rejected here.

@@ -75,6 +75,14 @@ func (f *fakeSessionStore) GetBySessionIDAndChatID(ctx context.Context, db *gorm
 	return s, nil
 }
 
+func (f *fakeSessionStore) GetQuestionDiagnostic(context.Context, *gorm.DB, string, string) (json.RawMessage, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeSessionStore) SaveQuestionDiagnostic(context.Context, *gorm.DB, string, string, interface{}) error {
+	return nil
+}
+
 func (f *fakeSessionStore) Create(ctx context.Context, db *gorm.DB, conv *entity.ChatSession) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

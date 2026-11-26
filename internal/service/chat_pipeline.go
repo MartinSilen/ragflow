@@ -25,6 +25,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"slices"
 
 	"ragflow/internal/agentic_rag"
 	"ragflow/internal/common"
@@ -114,6 +115,7 @@ func NewChatPipelineService() *ChatPipelineService {
 // the driver already separates the two streams, so we surface them as
 // separate fields directly instead of merging-then-re-splitting.
 type AsyncChatResult struct {
+	diagnostic   *chatDiagnostic
 	Answer       string                 `json:"answer"`
 	Reasoning    string                 `json:"reasoning,omitempty"`
 	Reference    map[string]interface{} `json:"reference"`
@@ -364,7 +366,11 @@ func (s *ChatPipelineService) AsyncChat(
 		if stream {
 			out <- AsyncChatResult{Answer: err.Error()}
 		}
-		out <- AsyncChatResult{Answer: err.Error(), Final: true}
+		final := AsyncChatResult{Answer: err.Error(), Final: true}
+		if enabled, _ := ctx.Value(chatDiagnosticKey{}).(bool); enabled {
+			final.diagnostic = &chatDiagnostic{Search: "not_run", Scope: chatDiagnosticScope{State: "unknown"}, Answer: "blocked"}
+		}
+		out <- final
 		close(out)
 		return out, nil
 	}
@@ -429,9 +435,11 @@ func (s *ChatPipelineService) AsyncChat(
 		if useWebSearch {
 			ctx = agentic_rag.WithWebSearch(ctx, s.webSearchFunc(chat.PromptConfig))
 		}
-		return s.agenticRag(ctx, chat, messages, stream, kwargs, quoteEnabled(kwargs, chat.PromptConfig))
+		results, runErr = s.agenticRag(ctx, chat, messages, stream, kwargs, quoteEnabled(kwargs, chat.PromptConfig))
+		return withAgenticDiagnostic(ctx, chat, results), runErr
 	case engineCodex:
-		return s.codexAgent(ctx, userID, chat, messages, stream, kwargs, useWebSearch, quoteEnabled(kwargs, chat.PromptConfig))
+		results, runErr = s.codexAgent(ctx, userID, chat, messages, stream, kwargs, useWebSearch, quoteEnabled(kwargs, chat.PromptConfig))
+		return withAgenticDiagnostic(ctx, chat, results), runErr
 	}
 
 	// No KBs & no web search → fast-path to LLM-only chat.
@@ -448,10 +456,19 @@ func (s *ChatPipelineService) AsyncChat(
 	go func() {
 		defer close(out)
 
+		var diagnostic *chatDiagnostic
+		if enabled, _ := ctx.Value(chatDiagnosticKey{}).(bool); enabled {
+			diagnostic = &chatDiagnostic{Search: "not_run", Scope: chatDiagnosticScope{State: "unknown"}}
+		}
+
 		timer := common.NewTimer()
 		timer.Start()
 
 		sendResult := func(res AsyncChatResult) bool {
+			if res.Final && diagnostic != nil {
+				snapshot := *diagnostic
+				res.diagnostic = &snapshot
+			}
 			if ctx.Err() != nil {
 				return false
 			}
@@ -546,33 +563,12 @@ func (s *ChatPipelineService) AsyncChat(
 
 		common.Debug("Extracted questions", zap.Strings("questions", questions))
 
-		// Resolve doc_ids from kwargs or the last message.
-		// Kwargs["doc_ids"] is a comma-separated string.
-		// messages[-1]["doc_ids"] ALWAYS overrides the kwargs value.
-		var docIDs []string
-		if docIDsStr, ok := kwargs["doc_ids"].(string); ok {
-			for _, p := range strings.Split(docIDsStr, ",") {
-				p = strings.TrimSpace(p)
-				if p != "" {
-					docIDs = append(docIDs, p)
-				}
-			}
-		}
-		if docIDsRaw, ok := lastMsg["doc_ids"]; ok {
-			docIDs = nil
-			if v, ok := docIDsRaw.([]string); ok {
-				for _, id := range v {
-					if id != "" {
-						docIDs = append(docIDs, id)
-					}
-				}
-			} else {
-				common.Warn("doc_ids in message is not []string, ignoring",
-					zap.Any("type", fmt.Sprintf("%T", docIDsRaw)))
-			}
-		}
+		docIDs := chatCompletionDocumentIDs(kwargs, lastMsg)
 		if docIDs != nil {
 			common.Debug("Resolved doc_ids", zap.Strings("doc_ids", docIDs))
+		}
+		if diagnostic != nil {
+			diagnostic.Scope = inspectChatDiagnosticScope(ctx, kbIDStrings(kbs), docIDs)
 		}
 
 		// Parse file attachments from the last message.
@@ -832,6 +828,10 @@ func (s *ChatPipelineService) AsyncChat(
 		// criteria, then filter docIDs to matching
 		// documents only.
 		docIDs = s.chatMetadataDocIDs(ctx, chat, questions[len(questions)-1], chatModel, docIDs, kbIDStrings(kbs))
+		if diagnostic != nil && len(diagnostic.Scope.ExpectedDocumentIDs) == 0 && slices.Equal(docIDs, []string{NoMatchDocIDSentinel}) {
+			diagnostic.Scope.State = "empty"
+			diagnostic.Scope.EmptyReason = "metadata_filter_no_match"
+		}
 
 		// keyword — extract top-N keywords from the question via LLM and
 		// append them to the question text to boost lexical retrieval recall.
@@ -920,6 +920,9 @@ func (s *ChatPipelineService) AsyncChat(
 
 					result, retErr := retrievalSvc.Retrieval(ctx, req)
 					if retErr != nil {
+						if diagnostic != nil {
+							diagnostic.Search = "failed"
+						}
 						kbinfos = map[string]interface{}{
 							"total":    0,
 							"chunks":   []map[string]interface{}{},
@@ -927,6 +930,12 @@ func (s *ChatPipelineService) AsyncChat(
 						}
 						err = retErr
 					} else {
+						if diagnostic != nil {
+							diagnostic.Search = "completed"
+							diagnostic.SearchChunks = len(result.Chunks)
+							count := len(req.DocIDs)
+							diagnostic.SearchDocumentCount = &count
+						}
 						docAggs := make([]interface{}, len(result.DocAggs))
 						for i, da := range result.DocAggs {
 							docAggs[i] = da
@@ -1030,7 +1039,7 @@ func (s *ChatPipelineService) AsyncChat(
 		systemTemplate, _ := promptConfig["system"].(string)
 		modelMaxOutput, _ := llmModelConfig["max_output"].(int)
 		reserve := completionReserve(chatCfg, modelMaxOutput, modelMaxTokens)
-		knowledges = s.kbPrompt(kbinfos, s.knowledgeTokenBudget(modelMaxTokens, systemTemplate, kwargs, quote, reserve))
+		knowledges = s.buildKnowledgePrompt(kbinfos, s.knowledgeTokenBudget(modelMaxTokens, systemTemplate, kwargs, quote, reserve), diagnostic)
 		common.Info("Phase 10: Build LLM Request")
 		common.Debug("Knowledge prompt",
 			zap.String("question", strings.Join(questions, " ")),
@@ -1060,6 +1069,9 @@ func (s *ChatPipelineService) AsyncChat(
 		//      otherwise see an empty reply.
 		if emptyResponseApplies(len(knowledges), attachments, hasImageAttachments) {
 			if emptyResp, ok := promptConfig["empty_response"].(string); ok && emptyResp != "" {
+				if diagnostic != nil {
+					diagnostic.Answer = "empty_response"
+				}
 				finalReference := emptyResponseReference(kbinfos, knowledges, quote)
 				if !sendResult(AsyncChatResult{
 					Answer:    emptyResp,
@@ -1675,6 +1687,10 @@ func (s *ChatPipelineService) AsyncChatSolo(
 		timer.Start()
 
 		sendResult := func(res AsyncChatResult) bool {
+			if enabled, _ := ctx.Value(chatDiagnosticKey{}).(bool); enabled && res.Final {
+				docIDs := chatCompletionDocumentIDs(config, messages[len(messages)-1])
+				res.diagnostic = &chatDiagnostic{Search: "not_run", Scope: inspectChatDiagnosticScope(ctx, nil, docIDs)}
+			}
 			if ctx.Err() != nil {
 				return false
 			}
@@ -2917,6 +2933,10 @@ func (s *ChatPipelineService) enrichChunksWithMetadata(ctx context.Context, kbin
 // blocks until their tokens, headers included, pass 97% of maxTokens. A
 // non-positive maxTokens leaves no room for any block.
 func (s *ChatPipelineService) kbPrompt(kbinfos map[string]interface{}, maxTokens int) []string {
+	return s.buildKnowledgePrompt(kbinfos, maxTokens, nil)
+}
+
+func (s *ChatPipelineService) buildKnowledgePrompt(kbinfos map[string]interface{}, maxTokens int, diagnostic *chatDiagnostic) []string {
 	chunksRaw, ok := kbinfos["chunks"].([]map[string]interface{})
 	if !ok || len(chunksRaw) == 0 || maxTokens <= 0 {
 		return nil
@@ -2950,6 +2970,12 @@ func (s *ChatPipelineService) kbPrompt(kbinfos map[string]interface{}, maxTokens
 		cnt += "\n└── Content:\n"
 		cnt += c
 		result = append(result, cnt)
+		if diagnostic != nil {
+			diagnostic.SelectedChunks++
+			if slices.Contains(diagnostic.Scope.ExpectedDocumentIDs, getMapString(ck, "doc_id", "document_id")) {
+				diagnostic.ExpectedChunks++
+			}
+		}
 
 		usedTokenCount += graph.NumTokensFromString(cnt)
 		if float64(maxTokens)*0.97 < float64(usedTokenCount) {

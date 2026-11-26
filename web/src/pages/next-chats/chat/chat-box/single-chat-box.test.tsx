@@ -50,7 +50,10 @@ jest.mock('@/hooks/use-chat-request', () => ({
   useGetChatSearchParams: () => mockUseGetChatSearchParams(),
 }));
 jest.mock('@/hooks/use-user-setting-request', () => ({
-  useFetchUserInfo: () => ({ data: { nickname: '', avatar: '' } }),
+  useFetchUserInfo: () => ({ data: { nickname: '', avatar: '', id: 'owner' } }),
+}));
+jest.mock('./question-diagnostic-button', () => ({
+  QuestionDiagnosticButton: () => null,
 }));
 jest.mock('@/utils/chat', () => ({
   buildMessageUuidWithRole: () => 'message-key',
@@ -187,6 +190,35 @@ describe('SingleChatBox conversation hydration', () => {
         regenerateMessage: expectedAction,
         removeMessageById: expectedAction,
       });
+    },
+  );
+  it.each([
+    { owner: 'owner', hasDiagnostics: true },
+    { owner: 'someone-else', hasDiagnostics: false },
+  ])(
+    'exposes diagnostics only in owned history ($owner)',
+    ({ owner, hasDiagnostics }) => {
+      const conversation = {
+        ...buildConversation('current-conversation'),
+        user_id: owner,
+      };
+      mockUseGetChatSearchParams.mockReturnValue({
+        conversationId: conversation.id,
+      });
+      render(<SingleChatBox conversation={conversation} />);
+
+      const action = mockMessageItem.mock.calls.at(-1)?.[0].userMessageAction;
+      if (hasDiagnostics) {
+        expect(action).toMatchObject({
+          props: {
+            chatId: 'chat-id',
+            sessionId: conversation.id,
+            questionId: 'message-id',
+          },
+        });
+      } else {
+        expect(action).toBe(false);
+      }
     },
   );
 });

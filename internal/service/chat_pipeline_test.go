@@ -1958,7 +1958,7 @@ func collectSink(got *[]string, thinks *[]bool) func(string, bool) {
 func TestAsyncChatEmptyResponseQuoteDisabled(t *testing.T) {
 	db := setupChatPipelineVisionTestDB(t)
 	seedChatPipelineVisionTenant(t, db, "glm-4-flash@ZHIPU-AI")
-	if err := db.AutoMigrate(&entity.Knowledgebase{}); err != nil {
+	if err := db.AutoMigrate(&entity.Knowledgebase{}, &entity.Document{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&entity.Knowledgebase{ID: "kb-1", TenantID: "tenant-1", CreatedBy: "user-1", Name: "Knowledge"}).Error; err != nil {
@@ -1969,7 +1969,7 @@ func TestAsyncChatEmptyResponseQuoteDisabled(t *testing.T) {
 	chat.KBIDs = entity.JSONSlice{"kb-1"}
 	chat.PromptConfig["system"] = "Answer using {knowledge}"
 	chat.PromptConfig["empty_response"] = "Nothing found."
-	ctx := serviceTestContext(t, "user-1", "tenant-1")
+	ctx := context.WithValue(serviceTestContext(t, "user-1", "tenant-1"), chatDiagnosticKey{}, true)
 	results, err := NewChatPipelineService().AsyncChat(ctx, chat,
 		[]map[string]interface{}{{"role": "user", "content": "Question"}}, true,
 		map[string]interface{}{"quote": false})
@@ -1988,6 +1988,10 @@ func TestAsyncChatEmptyResponseQuoteDisabled(t *testing.T) {
 	}
 	if final.Reference == nil || len(final.Reference) != 0 {
 		t.Fatalf("quote=false reference = %#v, want explicit empty object", final.Reference)
+	}
+	if final.diagnostic == nil || final.diagnostic.Scope.EmptyReason != "no_readable_documents" ||
+		final.diagnostic.Answer != "empty_response" || final.diagnostic.finding() != "no_document" {
+		t.Fatalf("unexpected diagnostic: %+v", final.diagnostic)
 	}
 }
 

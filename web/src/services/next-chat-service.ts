@@ -16,6 +16,7 @@
 
 import api from '@/utils/api';
 import { registerNextServer } from '@/utils/register-server';
+import { QuestionDiagnostic } from '@/interfaces/database/question-diagnostic';
 
 const {
   createChat,
@@ -97,6 +98,11 @@ const methods = {
     url: deleteMessage,
     method: 'delete',
   },
+  getQuestionDiagnostic: {
+    url: ({ chatId, sessionId, questionId }: QuestionDiagnosticRequest) =>
+      api.getQuestionDiagnostic(chatId, sessionId, questionId),
+    method: 'get',
+  },
   thumbup: {
     url: thumbup,
     method: 'put',
@@ -124,5 +130,26 @@ const methods = {
 } as const;
 
 const chatService = registerNextServer<keyof typeof methods>(methods);
+
+export interface QuestionDiagnosticRequest {
+  chatId: string;
+  sessionId: string;
+  questionId: string;
+}
+
+export async function fetchQuestionDiagnostic(
+  ids: QuestionDiagnosticRequest,
+  signal: AbortSignal,
+): Promise<QuestionDiagnostic | null> {
+  const response = await chatService.getQuestionDiagnostic(
+    { ...ids, signal, skipGlobalErrorNotification: true },
+    true,
+  );
+  if (response.data?.code === 404) return null;
+  if (response.data?.code !== 0 || !response.data.data) {
+    throw new Error('Question diagnostics request failed');
+  }
+  return response.data.data;
+}
 
 export default chatService;
