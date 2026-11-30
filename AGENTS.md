@@ -4,6 +4,8 @@ Use this file as the local operating guide for the current codebase. Prefer the 
 
 When opening, implementing, reviewing, or merging a fork task, follow [the fork task register and workflow](docs/fork/tasks/README.md).
 
+Check the [fork notes](docs/fork/NOTES.md) before repeating local setup or diagnostics. Record newly verified procedures there.
+
 ## Core Stance
 - Treat legacy code as liability, not as a compatibility target.
 - Prefer deletion over shims, deprecated branches, wrapper APIs, and dual-track migration notes.
