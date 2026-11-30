@@ -46,6 +46,15 @@ docker --context desktop-linux compose --project-directory docker \
 curl --noproxy '*' -fsS http://127.0.0.1:8088/api/v1/system/healthz
 ```
 
+## Вход в админ-панель
+
+1. На локальном dev-стенде открой [админ-панель RAGFlow](http://127.0.0.1:8088/admin). Для другого стенда добавь `/admin` к адресу веб-интерфейса.
+2. Введи email и пароль суперпользователя. RAGFlow создаёт первый аккаунт с email `admin@ragflow.io`, если на момент первого запуска не был задан `DEFAULT_SUPERUSER_EMAIL`. Начальный пароль берётся из `DEFAULT_SUPERUSER_PASSWORD`, затем из `ADMIN_DEFAULT_PASSWORD` (для Docker Compose проверь настройки `docker/.env`, действовавшие при первом запуске).
+3. Если обе переменные пароля при первом запуске были пусты, RAGFlow записал сгенерированный пароль в `logs/admin_bootstrap_password.txt`. В Docker Compose этот файл находится на хосте в `docker/ragflow-logs/admin_bootstrap_password.txt`. Для существующего аккаунта используй его действующий пароль, поскольку изменение переменных окружения действует только при создании аккаунта.
+4. После входа открой **Диагностика вопросов → Выдача API**, выбери запрос и нажми **Посмотреть чанки**. Для этой вкладки нужен образ из ревизии `dev`, которая содержит коммит слияния `df5c3f5fe`. Список заполняется после новых вызовов API поиска.
+
+Подробнее о первичной настройке см. [Before You Begin](../administrator/management/admin_ui/before_you_begin.md#initial-administrator-account).
+
 ## Локальная модель эмбеддингов через Ollama
 
 Запусти Ollama на хосте. На macOS для этого подходит `open -a Ollama`. Скачай `all-minilm:22m` (~46 МБ).
