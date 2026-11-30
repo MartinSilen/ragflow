@@ -523,6 +523,9 @@ const apiEndpoints = {
   adminLogout: `${restAPIv1}/admin/logout`,
   adminListUsers: `${restAPIv1}/admin/users`,
   adminListQuestionDiagnostics: `${restAPIv1}/admin/chat-diagnostics`,
+  adminListRetrievalRequests: `${restAPIv1}/admin/retrieval-requests`,
+  adminGetRetrievalRequest: (id: string) =>
+    `${restAPIv1}/admin/retrieval-requests/${id}`,
   adminCreateUser: `${restAPIv1}/admin/users`,
   adminSetSuperuser: (username: string) =>
     `${restAPIv1}/admin/users/${username}/admin`,

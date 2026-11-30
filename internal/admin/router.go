@@ -63,6 +63,8 @@ func (r *Router) Setup(engine *gin.Engine) {
 
 			// User management
 			protected.GET("/chat-diagnostics", r.handler.ListChatDiagnostics)
+			protected.GET("/retrieval-requests", r.handler.ListRetrievalRequests)
+			protected.GET("/retrieval-requests/:id", r.handler.GetRetrievalRequest)
 			protected.GET("/users", r.handler.ListUsers)
 			protected.POST("/users", r.handler.CreateUser)
 			protected.GET("/users/:username", r.handler.GetUser)
