@@ -1,0 +1,19 @@
+services:
+  ragflow-cpu:
+    environment:
+      RAGFLOW_DEV_MODE: "true"
+    ports: !override
+      - "127.0.0.1:8088:80"
+  es01:
+    ports: !reset []
+    mem_limit: 3g
+    environment:
+      ES_JAVA_OPTS: "-Xms1g -Xmx1g"
+  mysql:
+    ports: !reset []
+  minio:
+    ports: !reset []
+  kvrocks:
+    ports: !reset []
+  nats:
+    ports: !reset []

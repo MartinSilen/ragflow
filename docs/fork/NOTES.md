@@ -4,47 +4,17 @@
 
 ## Локальный dev-стенд в Docker Desktop
 
-Запусти Docker Desktop на Mac и выполняй команды из корня репозитория. Для стенда нужен уже собранный локальный образ. Чтобы собрать образ из другой ревизии, следуй [гайду по сборке](../develop/build_docker_image.mdx) и укажи полученный тег в поле `image`.
-
-Если локального файла `docker/ragflow-logs/local-dev/compose.yml` ещё нет, создай его с таким содержимым. RAGFlow будет доступен по адресу `127.0.0.1:8088`, а порты зависимостей останутся внутри сети Compose.
-
-```yaml
-services:
-  ragflow-cpu:
-    image: ragflow:dev-671952b5a
-    environment:
-      RAGFLOW_DEV_MODE: "true"
-    ports: !override
-      - "127.0.0.1:8088:80"
-  es01:
-    ports: !reset []
-    mem_limit: 3g
-    environment:
-      ES_JAVA_OPTS: "-Xms1g -Xmx1g"
-  mysql:
-    ports: !reset []
-  minio:
-    ports: !reset []
-  kvrocks:
-    ports: !reset []
-  nats:
-    ports: !reset []
-```
+Запусти Docker Desktop на Mac с Apple Silicon. Для первого запуска и после каждого пуша в `dev` выполни из корня репозитория команду ниже.
 
 ```bash
-COMPOSE_PROFILES=elasticsearch,cpu,metadata-mysql \
-docker --context desktop-linux compose --project-directory docker \
-  -p ragflow-dev \
-  -f docker/docker-compose.yml \
-  -f docker/ragflow-logs/local-dev/compose.yml \
-  up -d
+bash tools/scripts/deploy-local-dev.sh
 ```
 
-После запуска проверь API командой ниже. Когда ответ содержит `"status":"ok"`, открой [интерфейс RAGFlow](http://127.0.0.1:8088).
+Скрипт берёт последний коммит `origin/dev` и при необходимости собирает его в отдельном каталоге. Если за время сборки появился новый коммит, скрипт подготовит его перед обновлением Compose-проекта `ragflow-dev`. После проверки API он выводит хеш запущенного коммита. Веб-интерфейс доступен только с Mac. [Открыть RAGFlow](http://127.0.0.1:8088)
 
-```bash
-curl --noproxy '*' -fsS http://127.0.0.1:8088/api/v1/system/healthz
-```
+Базовые настройки стенда находятся в `docker/docker-compose.dev.yml`. Дополнительные настройки можно хранить в локальном `docker/ragflow-logs/local-dev/compose.yml`. Для этого запуска скрипт подставляет тег образа выбранного коммита.
+
+Скрипт применяет локальный `docker/ragflow-logs/local-dev/Dockerfile.patch`, если он подходит к Dockerfile выбранного коммита. На текущем стенде эта правка переводит загрузку пакетов Ubuntu на HTTPS и задаёт архитектуру образа с ресурсами.
 
 ## Вход в админ-панель
 
