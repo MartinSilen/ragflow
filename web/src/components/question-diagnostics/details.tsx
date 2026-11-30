@@ -1,4 +1,7 @@
-import { QuestionDiagnostic } from '@/interfaces/database/question-diagnostic';
+import {
+  DiagnosticChunk,
+  QuestionDiagnostic,
+} from '@/interfaces/database/question-diagnostic';
 import { useTranslation } from 'react-i18next';
 
 export function QuestionDiagnosticDetails({
@@ -63,7 +66,96 @@ export function QuestionDiagnosticDetails({
           ) : null,
         )}
       </dl>
+      {diagnostic.evidence?.search_chunks !== undefined && (
+        <DiagnosticEvidence
+          title={t('questionDiagnostics.searchEvidence')}
+          chunks={diagnostic.evidence.search_chunks}
+        />
+      )}
+      {diagnostic.evidence?.prompt_chunks !== undefined && (
+        <DiagnosticEvidence
+          title={t('questionDiagnostics.promptEvidence')}
+          chunks={diagnostic.evidence.prompt_chunks}
+        />
+      )}
     </div>
+  );
+}
+
+function DiagnosticEvidence({
+  title,
+  chunks,
+}: {
+  title: string;
+  chunks: DiagnosticChunk[];
+}) {
+  const { t } = useTranslation();
+  return (
+    <section className="space-y-2">
+      <h3 className="font-medium text-text-primary">{title}</h3>
+      {chunks.length === 0 ? (
+        <p className="text-sm text-text-secondary">
+          {t('questionDiagnostics.noEvidenceChunks')}
+        </p>
+      ) : (
+        chunks.map((chunk, index) => (
+          <DiagnosticEvidenceChunk
+            key={chunk.id ?? `${chunk.document_id ?? 'chunk'}-${index}`}
+            chunk={chunk}
+          />
+        ))
+      )}
+    </section>
+  );
+}
+
+function DiagnosticEvidenceChunk({ chunk }: { chunk: DiagnosticChunk }) {
+  const { t } = useTranslation();
+  if (chunk.restricted) {
+    return (
+      <p className="rounded-md border border-border-button p-3 text-sm text-text-secondary">
+        {t('questionDiagnostics.restrictedChunk')}
+      </p>
+    );
+  }
+  return (
+    <article className="space-y-2 rounded-md border border-border-button p-3 text-sm">
+      <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-x-4 gap-y-1">
+        {chunk.id && (
+          <DiagnosticRow
+            label={t('questionDiagnostics.chunkId')}
+            value={chunk.id}
+          />
+        )}
+        {chunk.document_name && (
+          <DiagnosticRow
+            label={t('questionDiagnostics.document')}
+            value={chunk.document_name}
+          />
+        )}
+        {chunk.document_id && (
+          <DiagnosticRow
+            label={t('questionDiagnostics.documentId')}
+            value={chunk.document_id}
+          />
+        )}
+        {chunk.dataset_id && (
+          <DiagnosticRow
+            label={t('questionDiagnostics.dataset')}
+            value={chunk.dataset_id}
+          />
+        )}
+        {chunk.similarity != null && (
+          <DiagnosticRow
+            label={t('questionDiagnostics.similarity')}
+            value={chunk.similarity}
+          />
+        )}
+      </dl>
+      {chunk.content != null && (
+        <p className="whitespace-pre-wrap break-words">{chunk.content}</p>
+      )}
+    </article>
   );
 }
 

@@ -15,6 +15,21 @@ export interface QuestionDiagnostic {
   selected_chunks: number;
   selected_expected_chunks: number;
   answer: string;
+  model_failure?: 'model_timeout' | 'model_error';
+  evidence?: {
+    search_chunks?: DiagnosticChunk[];
+    prompt_chunks?: DiagnosticChunk[];
+  };
+}
+
+export interface DiagnosticChunk {
+  id?: string;
+  document_id?: string;
+  dataset_id?: string;
+  document_name?: string;
+  content?: string;
+  similarity?: number;
+  restricted?: boolean;
 }
 
 export interface AdminQuestionDiagnostic {

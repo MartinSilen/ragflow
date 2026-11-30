@@ -19,7 +19,10 @@ import axios from 'axios';
 
 import message from '@/components/ui/message';
 import { Authorization } from '@/constants/authorization';
-import { AdminQuestionDiagnostic } from '@/interfaces/database/question-diagnostic';
+import {
+  AdminQuestionDiagnostic,
+  QuestionDiagnostic,
+} from '@/interfaces/database/question-diagnostic';
 import i18n from '@/locales/config';
 import { Routes } from '@/routes';
 import api from '@/utils/api';
@@ -125,6 +128,7 @@ const {
   adminLogout,
   adminListUsers,
   adminListQuestionDiagnostics,
+  adminGetQuestionDiagnostic,
   adminListRetrievalRequests,
   adminGetRetrievalRequest,
   adminCreateUser,
@@ -187,6 +191,19 @@ export async function listQuestionDiagnostics(
   >(adminListQuestionDiagnostics, { params, signal });
   if (data.code !== 0) throw new Error('Chat diagnostics request failed');
   return { rows: data.data ?? [], total: data.total ?? 0 };
+}
+
+export async function getAdminQuestionDiagnostic(
+  sessionId: string,
+  questionId: string,
+  signal: AbortSignal,
+) {
+  const { data } = await request.get<ResponseData<QuestionDiagnostic>>(
+    adminGetQuestionDiagnostic(sessionId, questionId),
+    { signal },
+  );
+  if (data.code !== 0) throw new Error('Chat diagnostic request failed');
+  return data.data;
 }
 
 export interface AdminRetrievalRequest {

@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -21,6 +23,38 @@ func TestQuestionDiagnosticCountsPromptSelection(t *testing.T) {
 	blocks := (&ChatPipelineService{}).buildKnowledgePrompt(map[string]interface{}{"chunks": chunks}, 1, &diagnostic)
 	if len(blocks) != 1 || diagnostic.SelectedChunks != 1 || diagnostic.ExpectedChunks != 0 || diagnostic.finding() != "no_matching_chunk" {
 		t.Fatalf("blocks=%v, diagnostic=%+v", blocks, diagnostic)
+	}
+}
+
+func TestQuestionDiagnosticKeepsStagesAcrossInterruptions(t *testing.T) {
+	progress := &chatDiagnosticProgress{}
+	ctx := context.WithValue(t.Context(), chatDiagnosticProgressKey{}, progress)
+	hits := []diagnosticChunk{{ID: "hit", DocumentID: "doc", Content: "original search result"}}
+	diagnostic := &chatDiagnostic{Search: "completed", evidence: &chatDiagnosticEvidence{SearchChunks: &hits}}
+	rememberChatDiagnostic(ctx, diagnostic)
+
+	// Building the prompt must not mutate the previous snapshot.
+	previous := progress.latest.Load()
+	(&ChatPipelineService{}).buildKnowledgePrompt(map[string]interface{}{"chunks": []map[string]interface{}{
+		{"chunk_id": "selected", "doc_id": "doc", "content": "assembled context"},
+	}}, 100, diagnostic)
+	rememberChatDiagnostic(ctx, diagnostic)
+	current := progress.latest.Load()
+	if previous.evidence.PromptChunks != nil || !reflect.DeepEqual(*current.evidence.SearchChunks, hits) ||
+		len(*current.evidence.PromptChunks) != 1 || (*current.evidence.PromptChunks)[0].Content != "assembled context" {
+		t.Fatalf("inconsistent evidence snapshots: previous=%+v current=%+v", previous.evidence, current.evidence)
+	}
+}
+
+func TestQuestionDiagnosticDistinguishesModelFailureAndTimeout(t *testing.T) {
+	diagnostic := chatDiagnostic{Scope: chatDiagnosticScope{State: "empty"}, Answer: "failed"}
+	diagnostic.ModelFailure = classifyDiagnosticModelFailure(context.DeadlineExceeded)
+	if diagnostic.finding() != "model_timeout" {
+		t.Fatal(diagnostic.finding())
+	}
+	diagnostic.ModelFailure = classifyDiagnosticModelFailure(errors.New("provider rejected request"))
+	if diagnostic.finding() != "model_error" {
+		t.Fatal(diagnostic.finding())
 	}
 }
 
@@ -57,12 +91,15 @@ func TestQuestionDiagnosticsAcrossTurns(t *testing.T) {
 		{id: "second", answer: "**ERROR**: backend down", answerStatus: "failed", finding: "search_failed", search: "failed", stream: true},
 		{id: "third", answerStatus: "empty", finding: "no_answer_with_chunks", search: "completed", selected: 1},
 	}
+	original := []diagnosticChunk{{ID: "first-chunk", Content: "private source"}}
+	prompt := []diagnosticChunk{}
 	for _, test := range tests {
 		pipeline.resultChan = makeResultChan(AsyncChatResult{
 			Answer: test.answer, Final: true,
 			diagnostic: &chatDiagnostic{
 				Scope: chatDiagnosticScope{State: "unknown"}, Search: test.search,
 				SearchChunks: test.selected, SelectedChunks: test.selected,
+				evidence: &chatDiagnosticEvidence{SearchChunks: &original, PromptChunks: &prompt},
 			},
 		})
 		msg := map[string]interface{}{"role": "user", "id": test.id, "content": "question"}
@@ -95,6 +132,17 @@ func TestQuestionDiagnosticsAcrossTurns(t *testing.T) {
 		if got.QuestionID != test.id || got.Finding != test.finding || got.Answer != test.answerStatus {
 			t.Errorf("diagnostics for %q: %s", test.id, raw)
 		}
+	}
+	adminResult, err := LoadQuestionDiagnostic(ctx, "session", "first")
+	if err != nil || adminResult.Evidence == nil ||
+		!reflect.DeepEqual(*adminResult.Evidence.SearchChunks, original) ||
+		adminResult.Evidence.PromptChunks == nil || len(*adminResult.Evidence.PromptChunks) != 0 {
+		t.Fatalf("saved evidence = %+v, err = %v", adminResult, err)
+	}
+	ownerResult, _, err := svc.GetQuestionDiagnostic(ctx, chat.ID, "session", "first")
+	if err != nil || ownerResult.Evidence == nil ||
+		!reflect.DeepEqual(*ownerResult.Evidence.SearchChunks, []diagnosticChunk{{Restricted: true}}) {
+		t.Fatalf("unverifiable source exposed in session: %+v, err = %v", ownerResult, err)
 	}
 	if _, code, err := svc.GetQuestionDiagnostic(ctx, chat.ID, "other-session", "first"); err == nil || code != common.CodeNotFound {
 		t.Fatalf("diagnostics resolved in wrong session: code=%v, err=%v", code, err)
@@ -143,6 +191,21 @@ func TestQuestionDiagnosticScopeAndFinding(t *testing.T) {
 		}
 	}
 	ctx := permission.WithIdentity(t.Context(), "user-1", "user-1")
+	chunks := []diagnosticChunk{
+		{DocumentID: "indexed", Content: "readable evidence"},
+		{DocumentID: "outside", Content: "restricted evidence"},
+	}
+	diagnostic := &QuestionDiagnostic{
+		chatDiagnostic: chatDiagnostic{Scope: chatDiagnosticScope{DatasetIDs: []string{"kb"}}},
+		Evidence:       &chatDiagnosticEvidence{SearchChunks: &chunks},
+	}
+	if err := restrictDiagnosticEvidence(ctx, diagnostic); err != nil {
+		t.Fatal(err)
+	}
+	if chunks[0].Content != "readable evidence" || chunks[1] != (diagnosticChunk{Restricted: true}) {
+		t.Fatalf("document permissions not respected: %+v", chunks)
+	}
+
 	tests := []struct {
 		kb, document, state, finding string
 		readable                     []string

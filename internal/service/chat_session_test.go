@@ -75,11 +75,11 @@ func (f *fakeSessionStore) GetBySessionIDAndChatID(ctx context.Context, db *gorm
 	return s, nil
 }
 
-func (f *fakeSessionStore) GetQuestionDiagnostic(context.Context, *gorm.DB, string, string) (json.RawMessage, error) {
-	return nil, gorm.ErrRecordNotFound
+func (f *fakeSessionStore) GetQuestionDiagnostic(context.Context, *gorm.DB, string, string) (dao.QuestionDiagnosticRecord, error) {
+	return dao.QuestionDiagnosticRecord{}, gorm.ErrRecordNotFound
 }
 
-func (f *fakeSessionStore) SaveQuestionDiagnostic(context.Context, *gorm.DB, string, string, interface{}) error {
+func (f *fakeSessionStore) SaveQuestionDiagnostic(context.Context, *gorm.DB, string, string, interface{}, json.RawMessage) error {
 	return nil
 }
 

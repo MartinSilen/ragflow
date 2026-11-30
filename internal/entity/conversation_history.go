@@ -40,7 +40,8 @@ type ConversationMessage struct {
 	ConversationID string `gorm:"column:conversation_id;primaryKey;size:32;index:,composite:message_lookup,priority:1" json:"conversation_id"`
 	Position       int    `gorm:"column:position;primaryKey;autoIncrement:false;index:,composite:message_lookup,priority:4" json:"position"`
 	ConversationMessageFields
-	Conversation ChatSession `gorm:"foreignKey:ConversationID;references:ID;constraint:OnDelete:CASCADE" json:"-"`
+	RetrievalEvidence *string     `gorm:"column:retrieval_evidence;type:longtext" json:"-"`
+	Conversation      ChatSession `gorm:"foreignKey:ConversationID;references:ID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
 func (ConversationMessage) TableName() string {

@@ -37,6 +37,23 @@ it('loads and renders the selected question only when requested', async () => {
       expected_document_ids: ['expected'],
       state: 'indexed',
     },
+    evidence: {
+      search_chunks: [
+        {
+          id: 'chunk-1',
+          document_name: 'guide.pdf',
+          content: 'Found source text.',
+          similarity: 0.93,
+        },
+        {
+          id: 'restricted-1',
+          document_name: 'secret.pdf',
+          content: 'Hidden content must not appear.',
+          restricted: true,
+        },
+      ],
+      prompt_chunks: [],
+    },
   });
   renderButton();
   expect(fetchDiagnostic).not.toHaveBeenCalled();
@@ -47,6 +64,16 @@ it('loads and renders the selected question only when requested', async () => {
     await screen.findByText('questionDiagnostics.finding.no_matching_chunk'),
   ).toBeInTheDocument();
   expect(screen.getByText('expected')).toBeInTheDocument();
+  expect(screen.getByText('Found source text.')).toBeInTheDocument();
+  expect(screen.getByText('guide.pdf')).toBeInTheDocument();
+  expect(
+    screen.getAllByText('questionDiagnostics.restrictedChunk'),
+  ).toHaveLength(1);
+  expect(screen.queryByText('Hidden content must not appear.')).toBeNull();
+  expect(screen.queryByText('secret.pdf')).toBeNull();
+  expect(
+    screen.getAllByText('questionDiagnostics.noEvidenceChunks'),
+  ).toHaveLength(1);
   expect(fetchDiagnostic).toHaveBeenCalledWith(Ids, expect.any(AbortSignal));
 });
 
