@@ -125,6 +125,8 @@ const {
   adminLogout,
   adminListUsers,
   adminListQuestionDiagnostics,
+  adminListRetrievalRequests,
+  adminGetRetrievalRequest,
   adminCreateUser,
   adminGetUserDetails,
   adminUpdateUserStatus,
@@ -185,6 +187,39 @@ export async function listQuestionDiagnostics(
   >(adminListQuestionDiagnostics, { params, signal });
   if (data.code !== 0) throw new Error('Chat diagnostics request failed');
   return { rows: data.data ?? [], total: data.total ?? 0 };
+}
+
+export interface AdminRetrievalRequest {
+  id: string;
+  user_id: string;
+  question: string;
+  dataset_ids: string[];
+  chunk_count: number;
+  created_at?: number;
+}
+
+export interface AdminRetrievalRequestDetail extends AdminRetrievalRequest {
+  chunks: Record<string, unknown>[] | null;
+}
+
+export async function listRetrievalRequests(
+  params: { page: number; pageSize: number; id?: string },
+  signal: AbortSignal,
+) {
+  const { data } = await request.get<
+    ResponseData<AdminRetrievalRequest[]> & { total?: number }
+  >(adminListRetrievalRequests, { params, signal });
+  if (data.code !== 0) throw new Error('Retrieval requests request failed');
+  return { rows: data.data ?? [], total: data.total ?? 0 };
+}
+
+export async function getRetrievalRequest(id: string, signal: AbortSignal) {
+  const { data } = await request.get<ResponseData<AdminRetrievalRequestDetail>>(
+    adminGetRetrievalRequest(id),
+    { signal },
+  );
+  if (data.code !== 0) throw new Error('Retrieval request detail failed');
+  return data.data;
 }
 
 export const createUser = (

@@ -93,7 +93,14 @@ func TestListChatDiagnosticsUsesAdminProtectedRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := setupAdminUserDetailTest(t)
-	if err := dao.DB.AutoMigrate(&entity.ChatSession{}, &entity.ConversationMessage{}); err != nil {
+	if err := dao.DB.AutoMigrate(&entity.ChatSession{}, &entity.ConversationMessage{}, &entity.RetrievalRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	chunks := `[{"id":"chunk-2","content":"First fragment"},{"id":"chunk-1","content":"Second fragment"}]`
+	if err := dao.DB.Create(&entity.RetrievalRequest{
+		ID: "request-1", UserID: "external-user", Question: "some question",
+		DatasetIDs: entity.JSONSlice{"dataset"}, ChunkCount: 2, Chunks: chunks,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	accessToken := common.GenerateToken()
@@ -119,16 +126,38 @@ func TestListChatDiagnosticsUsesAdminProtectedRoute(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/admin/chat-diagnostics", nil)
-		request.Header.Set("Authorization", test.token)
-		router.ServeHTTP(recorder, request)
-		var response adminTestResponse
-		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-			t.Fatal(err)
-		}
-		if response.Code != int(test.code) {
-			t.Fatalf("%s: status=%d body=%s", test.name, recorder.Code, recorder.Body.String())
+		for _, path := range []string{
+			"/api/v1/admin/chat-diagnostics",
+			"/api/v1/admin/retrieval-requests?id=request-1",
+			"/api/v1/admin/retrieval-requests/request-1",
+		} {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Authorization", test.token)
+			router.ServeHTTP(recorder, request)
+			var response adminTestResponse
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != int(test.code) {
+				t.Fatalf("%s %s: status=%d body=%s", test.name, path, recorder.Code, recorder.Body.String())
+			}
+			if test.code != common.CodeSuccess {
+				continue
+			}
+			switch path {
+			case "/api/v1/admin/retrieval-requests?id=request-1":
+				var rows []map[string]interface{}
+				if err := json.Unmarshal(response.Data, &rows); err != nil || response.Total == nil || *response.Total != 1 ||
+					len(rows) != 1 || rows[0]["id"] != "request-1" || rows[0]["chunks"] != nil {
+					t.Fatalf("retrieval list = %s, err = %v", recorder.Body.String(), err)
+				}
+			case "/api/v1/admin/retrieval-requests/request-1":
+				var detail struct{ Chunks json.RawMessage }
+				if err := json.Unmarshal(response.Data, &detail); err != nil || string(detail.Chunks) != chunks {
+					t.Fatalf("retrieval detail = %s, err = %v", recorder.Body.String(), err)
+				}
+			}
 		}
 	}
 }

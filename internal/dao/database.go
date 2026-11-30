@@ -280,6 +280,7 @@ func autoMigrateModels() []interface{} {
 		&entity.ChatChannel{},
 		&entity.ChatSession{},
 		&entity.ConversationMessage{},
+		&entity.RetrievalRequest{},
 		&entity.Task{},
 		&entity.APIToken{},
 		&entity.API4Conversation{},
