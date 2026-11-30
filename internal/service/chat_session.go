@@ -47,8 +47,8 @@ import (
 type chatSessionStore interface {
 	GetByID(ctx context.Context, db *gorm.DB, id string, options ...dao.ConversationHistoryOptions) (*entity.ChatSession, error)
 	GetBySessionIDAndChatID(ctx context.Context, db *gorm.DB, sessionID, chatID string, options ...dao.ConversationHistoryOptions) (*entity.ChatSession, error)
-	GetQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string) (json.RawMessage, error)
-	SaveQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string, diagnostic interface{}) error
+	GetQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string) (dao.QuestionDiagnosticRecord, error)
+	SaveQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string, diagnostic interface{}, evidence json.RawMessage) error
 	Create(ctx context.Context, db *gorm.DB, conv *entity.ChatSession) error
 	UpdateByID(ctx context.Context, db *gorm.DB, id string, updates map[string]interface{}) error
 	DeleteByID(ctx context.Context, db *gorm.DB, id string) error
@@ -1233,6 +1233,7 @@ func (s *ChatSessionService) ChatCompletions(
 	}
 
 	var diagnosticSaved bool
+	var diagnosticProgress chatDiagnosticProgress
 	var finalDiagnosticResult AsyncChatResult
 	var finalDiagnosticAnswer string
 	saveDiagnostic := func(result AsyncChatResult, answer string) {
@@ -1243,8 +1244,15 @@ func (s *ChatSessionService) ChatCompletions(
 			finalDiagnosticResult, finalDiagnosticAnswer = result, answer
 		}
 		diagnostic := chatDiagnostic{Search: "unknown", Scope: chatDiagnosticScope{State: "unknown"}}
-		if result.diagnostic != nil {
-			diagnostic = *result.diagnostic
+		snapshot := result.diagnostic
+		if snapshot == nil && !result.Final {
+			snapshot = diagnosticProgress.latest.Load()
+		}
+		if snapshot != nil {
+			diagnostic = *snapshot
+		}
+		if result.modelFailure != "" {
+			diagnostic.ModelFailure = result.modelFailure
 		}
 		if diagnostic.Answer == "" {
 			switch {
@@ -1260,7 +1268,15 @@ func (s *ChatSessionService) ChatCompletions(
 		}
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := s.chatSessionDAO.SaveQuestionDiagnostic(saveCtx, dao.DB, sessionID, messageID, diagnostic); err != nil {
+		var evidence json.RawMessage
+		if diagnostic.evidence != nil {
+			var err error
+			evidence, err = json.Marshal(diagnostic.evidence)
+			if err != nil {
+				common.WarnCtx(ctx, "Could not encode retrieval evidence", zap.String("question_id", messageID))
+			}
+		}
+		if err := s.chatSessionDAO.SaveQuestionDiagnostic(saveCtx, dao.DB, sessionID, messageID, diagnostic, evidence); err != nil {
 			common.WarnCtx(ctx, "Could not save question diagnostics", zap.Error(err), zap.String("question_id", messageID))
 			return
 		}
@@ -1320,6 +1336,7 @@ func (s *ChatSessionService) ChatCompletions(
 			return fail(err)
 		}
 		ctx = context.WithValue(ctx, chatDiagnosticKey{}, true)
+		ctx = context.WithValue(ctx, chatDiagnosticProgressKey{}, &diagnosticProgress)
 	}
 	resultChan, err := s.pipeline.AsyncChat(ctx, dialog, requestMsg, stream, kwargs)
 	if err != nil {

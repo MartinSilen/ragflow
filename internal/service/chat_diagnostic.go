@@ -17,6 +17,7 @@ import (
 type chatDiagnosticKey struct{}
 
 type chatDiagnostic struct {
+	evidence            *chatDiagnosticEvidence
 	Scope               chatDiagnosticScope `json:"scope"`
 	Search              string              `json:"search"`
 	SearchDocumentCount *int                `json:"search_document_count,omitempty"`
@@ -24,12 +25,14 @@ type chatDiagnostic struct {
 	SelectedChunks      int                 `json:"selected_chunks"`
 	ExpectedChunks      int                 `json:"selected_expected_chunks"`
 	Answer              string              `json:"answer"`
+	ModelFailure        string              `json:"model_failure,omitempty"`
 }
 
 type QuestionDiagnostic struct {
-	SessionID  string `json:"session_id"`
-	QuestionID string `json:"question_id"`
-	Finding    string `json:"finding"`
+	SessionID  string                  `json:"session_id"`
+	QuestionID string                  `json:"question_id"`
+	Finding    string                  `json:"finding"`
+	Evidence   *chatDiagnosticEvidence `json:"evidence,omitempty"`
 	chatDiagnostic
 }
 
@@ -79,6 +82,8 @@ func (d chatDiagnostic) finding() string {
 	switch {
 	case d.Search == "failed":
 		return "search_failed"
+	case d.ModelFailure != "":
+		return d.ModelFailure
 	case d.Scope.State == "empty" || d.Scope.State == "missing":
 		return "no_document"
 	case d.Scope.State == "indexing" || d.Scope.State == "unindexed":
@@ -105,14 +110,14 @@ func (s *ChatSessionService) GetQuestionDiagnostic(ctx context.Context, chatID, 
 	if session.UserID == nil || *session.UserID != permission.UserIDFromContext(ctx) {
 		return nil, common.CodeNotFound, errors.New("question diagnostics not found")
 	}
-	raw, err := s.chatSessionDAO.GetQuestionDiagnostic(ctx, dao.DB, sessionID, questionID)
+	record, err := s.chatSessionDAO.GetQuestionDiagnostic(ctx, dao.DB, sessionID, questionID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, common.CodeNotFound, errors.New("question diagnostics not found")
 	}
 	if err != nil {
 		return nil, common.CodeServerError, err
 	}
-	diagnostic, err := DecodeQuestionDiagnostic(raw, sessionID, questionID)
+	diagnostic, err := decodeQuestionDiagnosticRecord(record, sessionID, questionID)
 	if err != nil {
 		return nil, common.CodeServerError, err
 	}
@@ -131,6 +136,10 @@ func (s *ChatSessionService) GetQuestionDiagnostic(ctx context.Context, chatID, 
 		if len(readable) != len(ids) {
 			return nil, common.CodeNotFound, errors.New("question diagnostics not found")
 		}
+	}
+	if err := restrictDiagnosticEvidence(ctx, diagnostic); err != nil {
+		code, hidden := permissionresponse.NormalizeHidden(err)
+		return nil, code, hidden
 	}
 	return diagnostic, common.CodeSuccess, nil
 }

@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // Handler admin handler
@@ -271,6 +272,19 @@ func (h *Handler) ListChatDiagnostics(c *gin.Context) {
 		}
 	}
 	common.RespondSuccessList(c, rows, "Chat diagnostics", total)
+}
+
+func (h *Handler) GetChatDiagnostic(c *gin.Context) {
+	result, err := service.LoadQuestionDiagnostic(c.Request.Context(), c.Param("session_id"), c.Param("question_id"))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		common.RespondError(c, common.CodeNotFound, "question diagnostics not found")
+		return
+	}
+	if err != nil {
+		common.RespondError(c, common.CodeServerError, "could not load question diagnostics")
+		return
+	}
+	common.RespondSuccess(c, result, "success")
 }
 
 func validateAdminUserListPagination(c *gin.Context, page, pageSize, top int) bool {

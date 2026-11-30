@@ -21,6 +21,7 @@ import {
 import { AdminQuestionDiagnostic } from '@/interfaces/database/question-diagnostic';
 import {
   AdminRetrievalRequest,
+  getAdminQuestionDiagnostic,
   getRetrievalRequest,
   listQuestionDiagnostics,
   listRetrievalRequests,
@@ -34,6 +35,8 @@ import { useTranslation } from 'react-i18next';
 const AdminQuestionDiagnosticKeys = {
   list: (page: number, pageSize: number, userId: string) =>
     ['admin', 'question-diagnostics', page, pageSize, userId] as const,
+  detail: (sessionId: string, questionId: string) =>
+    ['admin', 'question-diagnostic', sessionId, questionId] as const,
 };
 
 enum DiagnosticsTab {
@@ -378,30 +381,52 @@ function DiagnosticTableRow({ row }: { row: AdminQuestionDiagnostic }) {
         })}
       </TableCell>
       <TableCell className="text-right">
-        <Dialog>
-          <DialogTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="max-w-full whitespace-normal"
-            >
-              {t('questionDiagnostics.view')}
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-h-[85vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>{t('questionDiagnostics.title')}</DialogTitle>
-              <DialogDescription>
-                {t('questionDiagnostics.description')}
-              </DialogDescription>
-            </DialogHeader>
-            {row.question && (
-              <p className="whitespace-pre-wrap break-words">{row.question}</p>
-            )}
-            <QuestionDiagnosticDetails diagnostic={diagnostic} />
-          </DialogContent>
-        </Dialog>
+        <AdminDiagnosticDialog row={row} />
       </TableCell>
     </TableRow>
+  );
+}
+
+function AdminDiagnosticDialog({ row }: { row: AdminQuestionDiagnostic }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const { data, isPending, isError } = useQuery({
+    queryKey: AdminQuestionDiagnosticKeys.detail(
+      row.session_id,
+      row.question_id,
+    ),
+    queryFn: ({ signal }) =>
+      getAdminQuestionDiagnostic(row.session_id, row.question_id, signal),
+    enabled: open,
+    retry: false,
+    gcTime: 0,
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="max-w-full whitespace-normal"
+        >
+          {t('questionDiagnostics.view')}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t('questionDiagnostics.title')}</DialogTitle>
+          <DialogDescription>
+            {t('questionDiagnostics.description')}
+          </DialogDescription>
+        </DialogHeader>
+        {row.question && (
+          <p className="whitespace-pre-wrap break-words">{row.question}</p>
+        )}
+        {isPending && <p role="status">{t('questionDiagnostics.loading')}</p>}
+        {isError && <p role="alert">{t('questionDiagnostics.loadError')}</p>}
+        {data && <QuestionDiagnosticDetails diagnostic={data} />}
+      </DialogContent>
+    </Dialog>
   );
 }

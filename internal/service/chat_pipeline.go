@@ -116,6 +116,7 @@ func NewChatPipelineService() *ChatPipelineService {
 // separate fields directly instead of merging-then-re-splitting.
 type AsyncChatResult struct {
 	diagnostic   *chatDiagnostic
+	modelFailure string
 	Answer       string                 `json:"answer"`
 	Reasoning    string                 `json:"reasoning,omitempty"`
 	Reference    map[string]interface{} `json:"reference"`
@@ -569,6 +570,7 @@ func (s *ChatPipelineService) AsyncChat(
 		}
 		if diagnostic != nil {
 			diagnostic.Scope = inspectChatDiagnosticScope(ctx, kbIDStrings(kbs), docIDs)
+			rememberChatDiagnostic(ctx, diagnostic)
 		}
 
 		// Parse file attachments from the last message.
@@ -922,6 +924,7 @@ func (s *ChatPipelineService) AsyncChat(
 					if retErr != nil {
 						if diagnostic != nil {
 							diagnostic.Search = "failed"
+							rememberChatDiagnostic(ctx, diagnostic)
 						}
 						kbinfos = map[string]interface{}{
 							"total":    0,
@@ -933,8 +936,14 @@ func (s *ChatPipelineService) AsyncChat(
 						if diagnostic != nil {
 							diagnostic.Search = "completed"
 							diagnostic.SearchChunks = len(result.Chunks)
+							chunks := make([]diagnosticChunk, 0, len(result.Chunks))
+							for _, chunk := range result.Chunks {
+								chunks = append(chunks, captureDiagnosticChunk(chunk))
+							}
+							diagnostic.evidence = &chatDiagnosticEvidence{SearchChunks: &chunks}
 							count := len(req.DocIDs)
 							diagnostic.SearchDocumentCount = &count
+							rememberChatDiagnostic(ctx, diagnostic)
 						}
 						docAggs := make([]interface{}, len(result.DocAggs))
 						for i, da := range result.DocAggs {
@@ -1040,6 +1049,7 @@ func (s *ChatPipelineService) AsyncChat(
 		modelMaxOutput, _ := llmModelConfig["max_output"].(int)
 		reserve := completionReserve(chatCfg, modelMaxOutput, modelMaxTokens)
 		knowledges = s.buildKnowledgePrompt(kbinfos, s.knowledgeTokenBudget(modelMaxTokens, systemTemplate, kwargs, quote, reserve), diagnostic)
+		rememberChatDiagnostic(ctx, diagnostic)
 		common.Info("Phase 10: Build LLM Request")
 		common.Debug("Knowledge prompt",
 			zap.String("question", strings.Join(questions, " ")),
@@ -1501,8 +1511,9 @@ func (s *ChatPipelineService) AsyncChat(
 					return
 				}
 				send(AsyncChatResult{
-					Answer: fmt.Sprintf("**ERROR**: %s", driverErr.Error()),
-					Final:  true,
+					Answer:       fmt.Sprintf("**ERROR**: %s", driverErr.Error()),
+					Final:        true,
+					modelFailure: classifyDiagnosticModelFailure(driverErr),
 				})
 				return
 			}
@@ -1598,8 +1609,9 @@ func (s *ChatPipelineService) AsyncChat(
 
 			if err != nil {
 				sendResult(AsyncChatResult{
-					Answer: fmt.Sprintf("**ERROR**: %s", err.Error()),
-					Final:  true,
+					Answer:       fmt.Sprintf("**ERROR**: %s", err.Error()),
+					Final:        true,
+					modelFailure: classifyDiagnosticModelFailure(err),
 				})
 				return
 			}
@@ -1940,8 +1952,9 @@ func (s *ChatPipelineService) AsyncChatSolo(
 					return
 				}
 				sendResult(AsyncChatResult{
-					Answer: fmt.Sprintf("**ERROR**: %s", driverErr.Error()),
-					Final:  true,
+					Answer:       fmt.Sprintf("**ERROR**: %s", driverErr.Error()),
+					Final:        true,
+					modelFailure: classifyDiagnosticModelFailure(driverErr),
 				})
 				return
 			}
@@ -2024,8 +2037,9 @@ func (s *ChatPipelineService) AsyncChatSolo(
 				nil)
 			if err != nil {
 				sendResult(AsyncChatResult{
-					Answer: fmt.Sprintf("**ERROR**: %s", err.Error()),
-					Final:  true,
+					Answer:       fmt.Sprintf("**ERROR**: %s", err.Error()),
+					Final:        true,
+					modelFailure: classifyDiagnosticModelFailure(err),
 				})
 				return
 			}
@@ -2937,6 +2951,13 @@ func (s *ChatPipelineService) kbPrompt(kbinfos map[string]interface{}, maxTokens
 }
 
 func (s *ChatPipelineService) buildKnowledgePrompt(kbinfos map[string]interface{}, maxTokens int, diagnostic *chatDiagnostic) []string {
+	if diagnostic != nil {
+		if diagnostic.evidence == nil {
+			diagnostic.evidence = &chatDiagnosticEvidence{}
+		}
+		chunks := make([]diagnosticChunk, 0)
+		diagnostic.evidence.PromptChunks = &chunks
+	}
 	chunksRaw, ok := kbinfos["chunks"].([]map[string]interface{})
 	if !ok || len(chunksRaw) == 0 || maxTokens <= 0 {
 		return nil
@@ -2972,6 +2993,7 @@ func (s *ChatPipelineService) buildKnowledgePrompt(kbinfos map[string]interface{
 		result = append(result, cnt)
 		if diagnostic != nil {
 			diagnostic.SelectedChunks++
+			*diagnostic.evidence.PromptChunks = append(*diagnostic.evidence.PromptChunks, captureDiagnosticChunk(ck))
 			if slices.Contains(diagnostic.Scope.ExpectedDocumentIDs, getMapString(ck, "doc_id", "document_id")) {
 				diagnostic.ExpectedChunks++
 			}

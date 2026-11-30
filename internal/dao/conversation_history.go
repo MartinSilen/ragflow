@@ -27,6 +27,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 
 	"ragflow/internal/entity"
 )
@@ -159,7 +160,7 @@ type ConversationHistoryUpdate struct {
 }
 
 // SaveQuestionDiagnostic attaches the pipeline's evidence to the stored question.
-func (dao *ChatSessionDAO) SaveQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string, diagnostic interface{}) error {
+func (dao *ChatSessionDAO) SaveQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string, diagnostic interface{}, evidence json.RawMessage) error {
 	raw, err := json.Marshal(diagnostic)
 	if err != nil {
 		return err
@@ -184,26 +185,40 @@ func (dao *ChatSessionDAO) SaveQuestionDiagnostic(ctx context.Context, db *gorm.
 		if err != nil {
 			return err
 		}
+		updates := map[string]interface{}{"metadata": string(encoded)}
+		if len(evidence) > 0 {
+			updates["retrieval_evidence"] = string(evidence)
+			tx = tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(gormlogger.Silent)})
+		}
 		return questionMessageQuery(tx, sessionID, questionID).
-			Where("position = ?", question.Position).UpdateColumn("metadata", string(encoded)).Error
+			Where("position = ?", question.Position).UpdateColumns(updates).Error
 	})
 }
 
-func (dao *ChatSessionDAO) GetQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string) (json.RawMessage, error) {
+type QuestionDiagnosticRecord struct {
+	Summary  json.RawMessage
+	Evidence json.RawMessage
+}
+
+func (dao *ChatSessionDAO) GetQuestionDiagnostic(ctx context.Context, db *gorm.DB, sessionID, questionID string) (QuestionDiagnosticRecord, error) {
 	var question entity.ConversationMessage
-	if err := questionMessageQuery(db.WithContext(ctx), sessionID, questionID).Select("metadata").Take(&question).Error; err != nil {
-		return nil, err
+	if err := questionMessageQuery(db.WithContext(ctx), sessionID, questionID).Select("metadata", "retrieval_evidence").Take(&question).Error; err != nil {
+		return QuestionDiagnosticRecord{}, err
 	}
 	metadata := make(map[string]json.RawMessage)
 	if question.Metadata != "" {
 		if err := json.Unmarshal([]byte(question.Metadata), &metadata); err != nil {
-			return nil, err
+			return QuestionDiagnosticRecord{}, err
 		}
 	}
 	if diagnostic := metadata[questionDiagnosticKey]; len(diagnostic) > 0 {
-		return diagnostic, nil
+		record := QuestionDiagnosticRecord{Summary: diagnostic}
+		if question.RetrievalEvidence != nil {
+			record.Evidence = json.RawMessage(*question.RetrievalEvidence)
+		}
+		return record, nil
 	}
-	return nil, gorm.ErrRecordNotFound
+	return QuestionDiagnosticRecord{}, gorm.ErrRecordNotFound
 }
 
 func questionMessageQuery(db *gorm.DB, sessionID, questionID string) *gorm.DB {
@@ -499,7 +514,7 @@ func loadHistory(ctx context.Context, db *gorm.DB, table string, conversationIDs
 		return result, nil
 	}
 	query := db.WithContext(ctx).Session(&gorm.Session{QueryFields: true}).Table(table).Where("conversation_id IN ?", conversationIDs).Order("conversation_id, position")
-	var omitted []string
+	omitted := []string{"retrieval_evidence"}
 	for column, include := range map[string]bool{
 		"reference": options.IncludeReference, "prompt": options.IncludePrompt,
 		"usage": options.IncludeUsage, "elapsed_ms": options.IncludeElapsedMs,

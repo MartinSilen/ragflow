@@ -128,6 +128,7 @@ func TestListChatDiagnosticsUsesAdminProtectedRoute(t *testing.T) {
 		}
 		for _, path := range []string{
 			"/api/v1/admin/chat-diagnostics",
+			"/api/v1/admin/chat-diagnostics/missing/missing",
 			"/api/v1/admin/retrieval-requests?id=request-1",
 			"/api/v1/admin/retrieval-requests/request-1",
 		} {
@@ -139,7 +140,11 @@ func TestListChatDiagnosticsUsesAdminProtectedRoute(t *testing.T) {
 			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 				t.Fatal(err)
 			}
-			if response.Code != int(test.code) {
+			expected := test.code
+			if expected == common.CodeSuccess && path == "/api/v1/admin/chat-diagnostics/missing/missing" {
+				expected = common.CodeNotFound
+			}
+			if response.Code != int(expected) {
 				t.Fatalf("%s %s: status=%d body=%s", test.name, path, recorder.Code, recorder.Body.String())
 			}
 			if test.code != common.CodeSuccess {
