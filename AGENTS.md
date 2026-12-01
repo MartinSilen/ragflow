@@ -4,6 +4,8 @@ Use this file as the local operating guide for the current codebase. Prefer the 
 
 When opening, implementing, reviewing, or merging a fork task, follow [the fork task register and workflow](docs/fork/tasks/README.md).
 
+When starting or resuming an assigned fork task, every agent must name its own chat exactly as the task ID appears in the register (for example, `006`).
+
 Check the [fork notes](docs/fork/NOTES.md) before repeating local setup or diagnostics. Record newly verified procedures there.
 
 ## Core Stance
