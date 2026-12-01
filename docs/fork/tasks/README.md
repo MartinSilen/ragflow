@@ -9,6 +9,7 @@
 | 003 | [Выдача актуальных версий документов в поиске](003-current-document-versions.md) |
 | 004 | [Ошибка при вызове модели по API-ключу через RAGFlow](004-model-api-key-error.md) |
 | 005 | [Диагностика прогонов автоответа по тикетам](005-auto-reply-diagnostics.md) |
+| 006 | [Развёртывание RAGFlow в корпоративном Kubernetes](006-kubernetes-deployment.md) |
 
 ## От постановки до слияния
 
